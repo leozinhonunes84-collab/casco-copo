@@ -1270,6 +1270,15 @@ function buildBuscaRows() {
       map[key].litros+=lit;
       catMap[cat]=(catMap[cat]||0)+fat;
     }
+    // adicionais (ex.: BATATA FRITA ACOMPANHAMENTO dentro de um burger) não vêm como produto próprio
+    (x.additions||[]).forEach(a=>{
+      if(!a||!a.name||a.isModification||parseSz(a.name)) return;   // pula "sem cebola" e tamanho de chope
+      const an=a.name.trim().toUpperCase()+' (ADICIONAL)';
+      const ak=an+'~~'+cat+'~~'+loja, q=(a.count||1)*cnt;
+      if (!map[ak]) map[ak]={productName:an,productCategory:cat,barName:loja,eventName:event,count:0,value:0,litros:0,refundCount:0};
+      if (x.isRefunded) map[ak].refundCount+=q;
+      else { map[ak].count+=q; if(a.pricing==='sum') map[ak].value+=(a.price||0)*q; }
+    });
   });
   buscaRows=Object.values(map).map(r=>({
     ...r,
@@ -2117,6 +2126,30 @@ function gerarChunksPP(ini, fim) {
   return chunks;
 }
 
+// Busca tolerante: cada palavra digitada precisa aparecer no nome (sem acento,
+// em qualquer ordem); palavras de 4+ letras aceitam 1 letra de diferença (ex.: "bancon burger" → BACON BURGUER)
+function ppNorm(s) { return s.normalize('NFD').replace(/[̀-ͯ]/g, '').toUpperCase(); }
+function ppDist1(a, b) {
+  if (Math.abs(a.length - b.length) > 1) return false;
+  var i = 0, j = 0, dif = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { i++; j++; continue; }
+    if (++dif > 1) return false;
+    if (a.length > b.length) i++; else if (b.length > a.length) j++; else { i++; j++; }
+  }
+  return dif + (a.length - i) + (b.length - j) <= 1;
+}
+var _ppCache = {};
+function ppCasa(nome, termo) {
+  var k = nome + '|' + termo;
+  if (k in _ppCache) return _ppCache[k];
+  var n = ppNorm(nome), pals = n.split(/[^A-Z0-9]+/);
+  var ok = ppNorm(termo).split(/\s+/).filter(Boolean).every(function(w) {
+    return n.includes(w) || (w.length >= 4 && pals.some(function(p) { return ppDist1(w, p); }));
+  });
+  return (_ppCache[k] = ok);
+}
+
 async function buscarProduto() {
   var termo = document.getElementById('ppTermo').value.trim().toUpperCase();
   var dtI   = document.getElementById('ppDtI').value;
@@ -2143,7 +2176,7 @@ async function buscarProduto() {
         fetchBloco(loja.id, chunk.dtI, chunk.dtF)
         .then(function(items) {
             items.forEach(function(i) {
-              if (i.productName && i.productName.toUpperCase().includes(termo) && !i.isRefunded) {
+              if (i.productName && ppCasa(i.productName, termo) && !i.isRefunded) {
                 acc[loja.id].qty += (i.count || 0);
                 acc[loja.id].fat += ((i.unitValue || 0) * (i.count || 0) - (i.discountValue || 0));
               }
